@@ -32,9 +32,223 @@
     return { id: id, name: 'Без категории', icon: '•', color: '#8b9aad' };
   }
 
+  /* ---------------- Аккаунты ---------------- */
+
+  var USERS_KEY = 'kopilka.users.v1';
+  var SESSION_KEY = 'kopilka.session.v1';
+  var LEGACY_KEY = 'kopilka.v1';
+  var LEGACY_QUIZ_KEY = 'kopilka.quiz.v1';
+
+  var auth = { mode: 'login', user: null };
+
+  function normLogin(s) {
+    return String(s || '').trim().toLowerCase();
+  }
+
+  function usersLoad() {
+    try {
+      var raw = localStorage.getItem(USERS_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+
+  function usersSave(arr) {
+    try { localStorage.setItem(USERS_KEY, JSON.stringify(arr)); } catch (e) {}
+  }
+
+  function findUser(login) {
+    var arr = usersLoad();
+    for (var i = 0; i < arr.length; i++) if (arr[i].login === login) return arr[i];
+    return null;
+  }
+
+  // Простой хеш (FNV-1a с солью). Не криптография — только чтобы пароль
+  // не лежал в localStorage открытым текстом.
+  function hashPass(pass, salt) {
+    var str = salt + '|' + pass;
+    var h1 = 0x811c9dc5, h2 = 0x1000193;
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      h1 = (h1 ^ c) >>> 0;
+      h1 = (h1 * 0x01000193) >>> 0;
+      h2 = ((h2 << 5) + h2 + c) >>> 0;
+    }
+    return h1.toString(16) + h2.toString(16);
+  }
+
+  function makeSalt() {
+    return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  }
+
+  function dataKey(login) { return 'kopilka.data.' + login; }
+  function quizKeyFor(login) { return 'kopilka.quiz.' + login; }
+
+  function renderAuthHint() {
+    var isReg = auth.mode === 'register';
+    $('#authTitle').textContent = isReg ? 'Новый аккаунт' : 'Вход в аккаунт';
+    $('#authHint').textContent = isReg
+      ? 'Придумай ник и пароль. У каждого своя копилка и свой прогресс.'
+      : 'Введи ник и пароль. У каждого своя копилка.';
+    $('#authSubmit').textContent = isReg ? 'Зарегистрироваться' : 'Войти';
+    $('#pass2Field').hidden = !isReg;
+    $('#authPass').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+    var segs = document.querySelectorAll('[data-auth]');
+    for (var i = 0; i < segs.length; i++) {
+      var on = segs[i].getAttribute('data-auth') === auth.mode;
+      segs[i].classList.toggle('is-active', on);
+      segs[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
+
+  function setAuthMode(mode) {
+    auth.mode = mode;
+    var errs = document.querySelectorAll('#authForm .field');
+    for (var i = 0; i < errs.length; i++) errs[i].classList.remove('has-error');
+    var e1 = document.querySelectorAll('#authForm .error');
+    for (var j = 0; j < e1.length; j++) e1[j].textContent = '';
+    renderAuthHint();
+  }
+
+  function authError(inputId, errId, msg) {
+    var input = document.getElementById(inputId);
+    var err = document.getElementById(errId);
+    if (input && input.parentNode) input.parentNode.classList.add('has-error');
+    if (err) err.textContent = msg;
+  }
+
+  function onAuthSubmit(e) {
+    e.preventDefault();
+    var fields = document.querySelectorAll('#authForm .field');
+    for (var i = 0; i < fields.length; i++) fields[i].classList.remove('has-error');
+    var errs = document.querySelectorAll('#authForm .error');
+    for (var j = 0; j < errs.length; j++) errs[j].textContent = '';
+
+    var loginRaw = $('#authLogin').value.trim();
+    var login = normLogin(loginRaw);
+    var pass = $('#authPass').value;
+    var pass2 = $('#authPass2').value;
+    var isReg = auth.mode === 'register';
+    var ok = true;
+
+    if (login.length < 2) {
+      authError('authLogin', 'errLogin', 'Ник — минимум 2 символа');
+      ok = false;
+    } else if (!/^[a-zа-яё0-9._-]+$/i.test(login)) {
+      authError('authLogin', 'errLogin', 'Только буквы, цифры, точка, дефис, подчёркивание');
+      ok = false;
+    }
+
+    if (pass.length < 4) {
+      authError('authPass', 'errPass', 'Пароль — минимум 4 символа');
+      ok = false;
+    }
+
+    if (isReg && ok && pass !== pass2) {
+      authError('authPass2', 'errPass2', 'Пароли не совпадают');
+      ok = false;
+    }
+
+    if (!ok) return;
+
+    var users = usersLoad();
+    var existing = findUser(login);
+
+    if (isReg) {
+      if (existing) {
+        authError('authLogin', 'errLogin', 'Такой ник уже занят');
+        return;
+      }
+      var salt = makeSalt();
+      users.push({ login: login, name: loginRaw, salt: salt, hash: hashPass(pass, salt), created: Date.now() });
+      usersSave(users);
+
+      // Перенос старых данных (до появления аккаунтов) в первый аккаунт
+      if (users.length === 1) migrateLegacy(login);
+      enterApp(login);
+      toast('Аккаунт создан');
+    } else {
+      if (!existing) {
+        authError('authLogin', 'errLogin', 'Такого ника нет. Зарегистрируйся.');
+        return;
+      }
+      if (existing.hash !== hashPass(pass, existing.salt)) {
+        authError('authPass', 'errPass', 'Неверный пароль');
+        return;
+      }
+      enterApp(login);
+    }
+  }
+
+  function migrateLegacy(login) {
+    try {
+      var raw = localStorage.getItem(LEGACY_KEY);
+      if (raw && !localStorage.getItem(dataKey(login))) {
+        localStorage.setItem(dataKey(login), raw);
+      }
+      var q = localStorage.getItem(LEGACY_QUIZ_KEY);
+      if (q && !localStorage.getItem(quizKeyFor(login))) {
+        localStorage.setItem(quizKeyFor(login), q);
+      }
+    } catch (e) {}
+  }
+
+  function showAuth() {
+    auth.user = null;
+    auth.mode = 'login';
+    $('#appShell').hidden = true;
+    $('#authScreen').style.display = '';
+    $('#authPass').value = '';
+    $('#authPass2').value = '';
+    $('#authLogin').value = '';
+    var fields = document.querySelectorAll('#authForm .field');
+    for (var i = 0; i < fields.length; i++) fields[i].classList.remove('has-error');
+    var errs = document.querySelectorAll('#authForm .error');
+    for (var j = 0; j < errs.length; j++) errs[j].textContent = '';
+    renderAuthHint();
+    setTimeout(function () { $('#authLogin').focus(); }, 30);
+  }
+
+  function enterApp(login) {
+    var u = findUser(login);
+    if (!u) { showAuth(); return; }
+    auth.user = u;
+    STORAGE_KEY = dataKey(u.login);
+    QUIZ_KEY = quizKeyFor(u.login);
+
+    state.transactions = [];
+    state.limits = {};
+    quiz.index = 0;
+    quiz.score = 0;
+    quiz.answered = false;
+    quiz.done = false;
+    quiz.best = 0;
+
+    try { localStorage.setItem(SESSION_KEY, u.login); } catch (e) {}
+
+    $('#authScreen').style.display = 'none';
+    $('#appShell').hidden = false;
+    $('#userName').textContent = u.name;
+    $('#userName').title = 'Аккаунт: ' + u.name;
+
+    load();
+    seedIfEmpty();
+    loadQuiz();
+    showView('budget');
+    renderAll();
+    renderQuiz();
+  }
+
+  function logout() {
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+    closeModals();
+    showAuth();
+    toast('Вы вышли из аккаунта');
+  }
+
   /* ---------------- Хранилище ---------------- */
 
-  var STORAGE_KEY = 'kopilka.v1';
+  var STORAGE_KEY = LEGACY_KEY;
 
   var state = {
     transactions: [],   // {id, type:'expense'|'income', amount, category, date:'YYYY-MM-DD', note}
@@ -610,6 +824,259 @@
     save();
   }
 
+  /* ================================================================
+     ТРЕНАЖЁР ФИНАНСОВОЙ ГРАМОТНОСТИ
+     Восемь вопросов, разбор ответа, счёт и итог. Всё в одном файле,
+     без сети. Результат хранится в localStorage.
+     ================================================================ */
+
+  var QUIZ_KEY = LEGACY_QUIZ_KEY;
+
+  var QUIZ = [
+    {
+      q: 'Что такое инфляция?',
+      options: [
+        'Рост цен на товары и услуги',
+        'Рост зарплаты',
+        'Увеличение вклада в банке',
+        'Падение курса валюты'
+      ],
+      correct: 0,
+      explain: 'Инфляция — это когда те же товары стоят дороже. Если цены растут на 8% в год, 100 000 ₽ на вкладе с 6% через год купят меньше, чем сегодня.'
+    },
+    {
+      q: 'Вклад под 10% годовых на 100 000 ₽. Сколько процентов даст вклад за год, если проценты не снимать?',
+      options: ['Ровно 10%', 'Больше 10% — проценты тоже приносят проценты', 'Меньше 10%', 'Зависит от дня недели'],
+      correct: 1,
+      explain: 'Это сложный процент: через год 110 000 ₽, а проценты следующего года считаются уже с этой суммы. Чем дольше срок, тем сильнее эффект.'
+    },
+    {
+      q: 'Сколько денег стоит держать в подушке безопасности?',
+      options: [
+        'Одну зарплату',
+        'Не нужна, если есть кредитка',
+        'Расходы на 3–6 месяцев жизни',
+        'Ровно 1 000 000 ₽'
+      ],
+      correct: 2,
+      explain: 'Подушка — это запас на случай потери работы или болезни. Обычно это сумма месячных расходов за 3–6 месяцев, на отдельном счёте, куда легко дотянуться.'
+    },
+    {
+      q: 'Кредитная карта. Ты вернул долг в льготный период (до 50 дней). Что платишь?',
+      options: ['Проценты за все дни', 'Ничего сверх потраченного', 'Комиссию за использование', 'Проценты за первый месяц'],
+      correct: 1,
+      explain: 'В льготный период проценты не начисляются, если вернуть всю сумму вовремя. Просрочил хоть день — проценты могут начислить за весь период.'
+    },
+    {
+      q: 'Какой кредит обычно дешевле?',
+      options: ['Кредитная карта', 'Потребительский кредит в банке', 'Микрозайм до зарплаты', 'Рассрочка с переплатой'],
+      correct: 1,
+      explain: 'Банковский кредит — самый дешёвый из перечисленных. Микрозаймы и просрочки по картам — самые дорогие: их ставка часто измеряется сотнями процентов в год.'
+    },
+    {
+      q: 'Ты получил 10 000 ₽ сверх плана. Что разумнее сделать первым?',
+      options: [
+        'Отложить в подушку или на цель',
+        'Потратить на подарок себе',
+        'Взять ещё кредит на эту сумму',
+        'Оставить на карте до конца месяца'
+      ],
+      correct: 0,
+      explain: 'Сначала — запас и цели, потом желания. Даже 10% от каждого дохода, отложенных сразу, за год дают заметную сумму.'
+    },
+    {
+      q: 'Правило 50/30/20 — это деление дохода на...',
+      options: [
+        'Налоги, штрафы, проценты',
+        'Обязательное, желания и сбережения',
+        'Продукты, кафе, транспорт',
+        'Кредиты, ипотеку, страховку'
+      ],
+      correct: 1,
+      explain: '50% — обязательные траты (жильё, еда, транспорт), 30% — желания, 20% — сбережения и долги. Удобная отправная точка, а не строгий закон.'
+    },
+    {
+      q: 'На что смотреть в первую очередь при выборе вклада?',
+      options: [
+        'На рекламу банка',
+        'На размер кэшбэка',
+        'На ставку, срок и надёжность банка',
+        'На количество отделений'
+      ],
+      correct: 2,
+      explain: 'Ставка и срок — это доход, надёжность — это сохранность денег. Вклады в банках, входящих в систему страхования, защищены до 1,4 млн ₽ на банк.'
+    }
+  ];
+
+  var quiz = { index: 0, score: 0, answered: false, done: false };
+
+  function quizSave() {
+    if (!auth.user) return;
+    try {
+      localStorage.setItem(QUIZ_KEY, JSON.stringify({
+        best: quiz.best || 0,
+        index: quiz.index,
+        score: quiz.score,
+        done: quiz.done
+      }));
+    } catch (e) {}
+  }
+
+  function loadQuiz() {
+    quiz.best = 0;
+    try {
+      var raw = localStorage.getItem(QUIZ_KEY);
+      if (raw) {
+        var data = JSON.parse(raw);
+        if (data && typeof data.best === 'number') quiz.best = data.best;
+        if (data && typeof data.index === 'number' && data.index >= 0 && data.index < QUIZ.length) {
+          quiz.index = data.index;
+          quiz.score = typeof data.score === 'number' ? data.score : 0;
+          quiz.done = !!data.done;
+        }
+      }
+    } catch (e) {}
+  }
+
+  function renderQuiz() {
+    var card = document.querySelector('.quiz-card');
+    var result = $('#quizResult');
+    var total = QUIZ.length;
+
+    if (quiz.done) {
+      card.style.display = 'none';
+      result.hidden = false;
+      $('#resultScore').textContent = quiz.score + ' / ' + total;
+      var pct = quiz.score / total;
+      var title, text;
+      if (pct === 1) {
+        title = 'Отлично. Всё по делу';
+        text = 'Ты уверенно держишь деньги в руках. Теперь проверь, что лимиты в разделе «Бюджет» стоят реальные, а не из воздуха.';
+      } else if (pct >= 0.75) {
+        title = 'Хорошо. Основа есть';
+        text = 'Пара тем ещё хромает — перечитай разборы к промахам. Скорее всего, дело в процентах.';
+      } else if (pct >= 0.5) {
+        title = 'Середина. Есть куда расти';
+        text = 'Половина верных — нормальный старт. Пройди заново и посмотри, какие вопросы повторяются.';
+      } else {
+        title = 'Начало пути';
+        text = 'Не страшно: это ровно те вещи, которых не учат в школе. Прочитай разборы, пройди ещё раз — станет заметно легче.';
+      }
+      $('#resultTitle').textContent = title;
+      $('#resultText').textContent = text;
+      return;
+    }
+
+    card.style.display = '';
+    result.hidden = true;
+
+    var item = QUIZ[quiz.index];
+    $('#quizStep').textContent = 'Вопрос ' + (quiz.index + 1) + ' из ' + total;
+    $('#quizBar').setAttribute('aria-valuenow', String(quiz.index));
+    $('#quizBarFill').style.width = (quiz.index / total * 100) + '%';
+    $('#quizQuestion').textContent = item.q;
+
+    var list = $('#quizOptions');
+    list.innerHTML = '';
+    var keys = ['А', 'Б', 'В', 'Г'];
+
+    for (var i = 0; i < item.options.length; i++) {
+      (function (idx) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'quiz-opt';
+        btn.appendChild(el('span', 'opt-key', keys[idx]));
+        btn.appendChild(el('span', 'opt-text', item.options[idx]));
+        btn.addEventListener('click', function () { answerQuiz(idx); });
+        list.appendChild(btn);
+      })(i);
+    }
+
+    var explain = $('#quizExplain');
+    explain.hidden = true;
+    explain.classList.remove('is-bad');
+    $('#quizNext').hidden = true;
+    $('#quizNext').textContent = quiz.index === total - 1 ? 'Показать результат' : 'Дальше';
+    quiz.answered = false;
+
+    $('#scoreNum').textContent = String(quiz.score);
+  }
+
+  function answerQuiz(idx) {
+    if (quiz.answered) return;
+    quiz.answered = true;
+
+    var item = QUIZ[quiz.index];
+    var buttons = document.querySelectorAll('#quizOptions .quiz-opt');
+    var ok = idx === item.correct;
+
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].disabled = true;
+      if (i === item.correct) buttons[i].classList.add('is-correct');
+      else if (i === idx) buttons[i].classList.add('is-wrong');
+      else buttons[i].classList.add('is-dim');
+    }
+
+    if (ok) {
+      quiz.score++;
+      $('#scoreNum').textContent = String(quiz.score);
+    }
+
+    var explain = $('#quizExplain');
+    explain.hidden = false;
+    explain.classList.toggle('is-bad', !ok);
+    $('#explainTitle').textContent = ok ? 'Верно' : 'Не совсем';
+    $('#explainText').textContent = item.explain;
+    $('#quizNext').hidden = false;
+    $('#quizNext').focus();
+  }
+
+  function nextQuiz() {
+    if (!quiz.answered) return;
+    if (quiz.index === QUIZ.length - 1) {
+      quiz.done = true;
+      if (!quiz.best || quiz.score > quiz.best) {
+        quiz.best = quiz.score;
+        quizSave();
+      }
+      renderQuiz();
+      return;
+    }
+    quiz.index++;
+    quizSave();
+    renderQuiz();
+  }
+
+  function restartQuiz() {
+    quiz.index = 0;
+    quiz.score = 0;
+    quiz.answered = false;
+    quiz.done = false;
+    quizSave();
+    renderQuiz();
+  }
+
+  /* ---------------- Переключение разделов ---------------- */
+
+  function showView(name) {
+    var budget = $('#viewBudget');
+    var trainer = $('#viewTrainer');
+    var isTrainer = name === 'trainer';
+    budget.style.display = isTrainer ? 'none' : '';
+    trainer.style.display = isTrainer ? 'grid' : 'none';
+    $('#tabBudget').classList.toggle('is-active', !isTrainer);
+    $('#tabTrainer').classList.toggle('is-active', isTrainer);
+    document.querySelector('.month-nav').hidden = isTrainer;
+    window.scrollTo(0, 0);
+  }
+
+  function initTabs() {
+    $('#tabBudget').addEventListener('click', function (e) { e.preventDefault(); showView('budget'); });
+    $('#tabTrainer').addEventListener('click', function (e) { e.preventDefault(); showView('trainer'); });
+    $('#quizNext').addEventListener('click', nextQuiz);
+    $('#quizRestart').addEventListener('click', restartQuiz);
+  }
+
   /* ---------------- Инициализация ---------------- */
 
   function init() {
@@ -668,6 +1135,26 @@
     });
 
     renderAll();
+    initTabs();
+    initAuth();
+  }
+
+  function initAuth() {
+    var segs = document.querySelectorAll('[data-auth]');
+    for (var i = 0; i < segs.length; i++) {
+      segs[i].addEventListener('click', function () { setAuthMode(this.getAttribute('data-auth')); });
+    }
+    $('#authForm').addEventListener('submit', onAuthSubmit);
+    $('#logoutBtn').addEventListener('click', logout);
+    renderAuthHint();
+
+    var session = null;
+    try { session = localStorage.getItem(SESSION_KEY); } catch (e) {}
+    if (session && findUser(session)) {
+      enterApp(session);
+    } else {
+      showAuth();
+    }
   }
 
   if (document.readyState === 'loading') {

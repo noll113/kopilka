@@ -9,6 +9,59 @@
 </head>
 <body>
 
+<!-- ================= ЭКРАН ВХОДА ================= -->
+<div class="auth" id="authScreen">
+  <div class="auth-box">
+    <div class="auth-brand">
+      <span class="logo-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 7h18v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7z"/>
+          <path d="M3 7l2.5-3h13L21 7"/>
+          <path d="M16 13h2"/>
+        </svg>
+      </span>
+      <span class="logo-text">Копилка</span>
+    </div>
+
+    <h1 class="auth-title" id="authTitle">Вход в аккаунт</h1>
+    <p class="muted small" id="authHint">Введи ник и пароль. У каждого своя копилка.</p>
+
+    <div class="segmented auth-tabs" role="tablist" aria-label="Вход или регистрация">
+      <button class="seg is-active" type="button" role="tab" aria-selected="true" data-auth="login">Вход</button>
+      <button class="seg" type="button" role="tab" aria-selected="false" data-auth="register">Регистрация</button>
+    </div>
+
+    <form id="authForm" novalidate>
+      <div class="field">
+        <label for="authLogin">Ник</label>
+        <input type="text" id="authLogin" autocomplete="username" placeholder="Например, maksim" aria-describedby="errLogin">
+        <p class="error" id="errLogin" role="alert"></p>
+      </div>
+
+      <div class="field">
+        <label for="authPass">Пароль</label>
+        <input type="password" id="authPass" autocomplete="current-password" placeholder="Минимум 4 символа" aria-describedby="errPass">
+        <p class="error" id="errPass" role="alert"></p>
+      </div>
+
+      <div class="field" id="pass2Field" hidden>
+        <label for="authPass2">Пароль ещё раз</label>
+        <input type="password" id="authPass2" autocomplete="new-password" placeholder="Повтори пароль" aria-describedby="errPass2">
+        <p class="error" id="errPass2" role="alert"></p>
+      </div>
+
+      <button class="btn btn-primary btn-block" type="submit" id="authSubmit">Войти</button>
+    </form>
+
+    <p class="auth-note">
+      Аккаунты живут только в этом браузере. Это защита от случайного входа, а не настоящая безопасность —
+      не вводи здесь пароль от почты или банка.
+    </p>
+  </div>
+</div>
+
+<div id="appShell" hidden>
+
 <header class="topbar">
   <div class="wrap topbar-inner">
     <a class="logo" href="#top" aria-label="Копилка — на главную">
@@ -28,10 +81,22 @@
       <button class="icon-btn" type="button" id="nextMonth" aria-label="Следующий месяц">›</button>
       <button class="btn btn-ghost btn-sm" type="button" id="todayBtn">Текущий месяц</button>
     </nav>
+
+    <nav class="tabs" aria-label="Разделы">
+      <a class="tab is-active" href="#budget" id="tabBudget">Бюджет</a>
+      <a class="tab" href="#trainer" id="tabTrainer">Тренажёр</a>
+    </nav>
+
+    <div class="user-bar">
+      <span class="user-name" id="userName" title="Текущий аккаунт">—</span>
+      <button class="btn btn-ghost btn-sm" type="button" id="logoutBtn">Выйти</button>
+    </div>
   </div>
 </header>
 
 <main class="wrap" id="top">
+
+  <div id="viewBudget">
 
   <!-- ================= СВОДКА ================= -->
   <section class="summary" aria-label="Сводка за месяц">
@@ -164,12 +229,62 @@
     </section>
 
   </div>
+  </div>
+
+  <!-- ================= ТРЕНАЖЁР ================= -->
+  <section class="trainer" id="viewTrainer" aria-labelledby="trainerTitle">
+
+    <div class="card trainer-head">
+      <div>
+        <h2 class="card-title" id="trainerTitle">Тренажёр финансовой грамотности</h2>
+        <p class="muted small">Восемь вопросов про деньги: правила, проценты, кредиты, инфляция. Отвечай как думаешь — потом разберём каждый.</p>
+      </div>
+      <div class="trainer-score" id="trainerScore" aria-live="polite">
+        <span class="score-num" id="scoreNum">0</span>
+        <span class="score-cap">из 8 верно</span>
+      </div>
+    </div>
+
+    <div class="card quiz-card">
+      <div class="quiz-top">
+        <span class="quiz-step" id="quizStep">Вопрос 1 из 8</span>
+        <div class="quiz-bar" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0" id="quizBar" aria-label="Прогресс тренажёра">
+          <span class="quiz-bar-fill" id="quizBarFill"></span>
+        </div>
+      </div>
+
+      <h3 class="quiz-q" id="quizQuestion">—</h3>
+      <ul class="quiz-options" id="quizOptions" role="group" aria-label="Варианты ответа"></ul>
+
+      <div class="quiz-explain" id="quizExplain" hidden>
+        <p class="explain-title" id="explainTitle">Верно</p>
+        <p class="muted" id="explainText"></p>
+      </div>
+
+      <div class="quiz-actions">
+        <button class="btn btn-primary" type="button" id="quizNext" hidden>Дальше</button>
+      </div>
+    </div>
+
+    <div class="card quiz-result" id="quizResult" hidden>
+      <p class="result-label">Результат</p>
+      <p class="result-score" id="resultScore">0 / 8</p>
+      <p class="result-title" id="resultTitle">—</p>
+      <p class="muted" id="resultText"></p>
+      <div class="modal-actions">
+        <button class="btn btn-primary" type="button" id="quizRestart">Пройти заново</button>
+      </div>
+    </div>
+
+  </section>
 
   <footer class="footer">
     <p>Копилка — MVP проекта «планировщик бюджета». Данные не покидают твой браузер.</p>
-    <button class="link-btn" type="button" id="resetBtn">Сбросить все данные</button>
+    <button class="link-btn" type="button" id="resetBtn">Сбросить мои данные</button>
   </footer>
 </main>
+
+</div><!-- /appShell -->
 
 <!-- ================= МОДАЛКА ЛИМИТОВ ================= -->
 <div class="modal" id="limitsModal" hidden>
